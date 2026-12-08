@@ -7,7 +7,8 @@
 # [계정] REG:[cid]  LOG:[cid]
 # [방]   ROOMS:[cid]  NEWROOM:[cid]:[room]  JOIN:[cid]:[room]  LEAVE:[cid]:[room]  DELROOM:[cid]:[room]
 # [문서] NEWDOC:[cid]:[room]:[doc]  EDIT:[cid]:[room]:[doc]:[size] + 본문
-#        RENAME:[cid]:[room]:[doc]:[new]# [채팅] SEND:[cid]:[room]:[message]  WHISPER:[cid]:[room]:[to_cid]:[message]  EASY:[cid]:[ON|OFF]
+#        RENAME:[cid]:[room]:[doc]:[new]
+# [채팅] SEND:[cid]:[room]:[message]  WHISPER:[cid]:[room]:[to_cid]:[message]  EASY:[cid]:[ON|OFF]
 # [응답] SUCCESS:[문구]  FAIL:[문구]
 # [push] UPDATE:[cid]:[room]:[doc]:[size] + 본문  MSG:[cid]:[room]:[message]  EXPLAIN:[term]:[description]
 # ================ 코드 읽는 순서 ================

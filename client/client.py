@@ -60,7 +60,7 @@ HELP = """명령어
   /w 상대ID 메시지      귓속말
   /easy                해설 모드 켜기/끄기
   /help                도움말
-  /quit, Q, Ctrl+C     종료
+  /quit, Ctrl+C        종료
   그냥 입력             같은 방에 채팅 전송"""
 
 BASE = os.path.dirname(os.path.abspath(__file__))              # client 폴더
@@ -308,6 +308,9 @@ def on_success(method, info, fields):
     elif method == 'SEND':                             # 전송에 성공한 내 메시지도 [방] 이름: 메시지 형태로 표시
         print(f"[{room}] {state['id']}: {info['message']}")
 
+    elif method == 'WHISPER':                          # 전송에 성공한 내 귓속말은 (발신) 받는ID: 메시지 형태로 표시
+        print(f"(발신) {info['to']}: {info['message']}")
+
     elif method == 'EASY':
         with state_lock:
             state['easy'] = info['mode'] == 'ON'
@@ -499,13 +502,21 @@ def login(sock, buf):
 
 
 # [프로그램 시작] 서버 접속 → 로그인 → 수신 스레드 시작 → 메인 스레드는 명령을 입력받아 요청 전송 (종료할 때까지 반복)
+# [실행] python client.py [서버IP] [포트]  (생략하면 HOST, PORT 기본값 127.0.0.1, 5000)
 if __name__ == '__main__':
     if os.name == 'nt':
         os.system('')      # Windows 콘솔에서 ANSI 코드(입력 줄 지우기)를 쓸 수 있게 켠다
-    host = sys.argv[1] if len(sys.argv) > 1 else HOST     # 다른 PC의 서버에 접속: python client.py 서버IP
+    host = sys.argv[1] if len(sys.argv) > 1 else HOST
+    try:
+        port = int(sys.argv[2]) if len(sys.argv) > 2 else PORT
+        if not 1 <= port <= 65535:
+            raise ValueError
+    except ValueError:
+        print('사용법: python client.py [서버IP] [포트]  (포트는 1~65535)')
+        sys.exit()
     sock = socket(AF_INET, SOCK_STREAM)
     try:
-        sock.connect((host, PORT))
+        sock.connect((host, port))
     except KeyboardInterrupt:
         print('\nCtrl+C 입력: 종료합니다.')
         sys.exit()
@@ -541,7 +552,7 @@ if __name__ == '__main__':
             cmd, _, arg = msg.partition(' ')
             arg = arg.strip()
 
-            if msg in ('Q', 'q') or cmd == '/quit':
+            if cmd == '/quit':
                 break
             elif cmd == '/help':
                 print(HELP)
@@ -599,8 +610,10 @@ if __name__ == '__main__':
                 if not to_id or not text or SEP in to_id:
                     print('형식: /w 상대ID 메시지')
                     continue
+                if sys.stdin.isatty():
+                    print(CLEAR_INPUT_LINE, end='', flush=True)  # 입력한 줄을 지우고, 성공 응답을 받으면 (발신) 받는ID: 메시지로 다시 출력
                 # 요청 WHISPER:[cid]:[room]:[to_cid]:[message]\n
-                request(sock, 'WHISPER', myID, room, to_id, text, room=room)
+                request(sock, 'WHISPER', myID, room, to_id, text, room=room, to=to_id, message=text)
             elif cmd.startswith('/'):
                 print('알 수 없는 명령어입니다. /help 로 확인하세요.')
             else:
