@@ -1,7 +1,7 @@
 # Co-Text 클라이언트
 
 from socket import *
-from threading import Thread, Event, Lock
+from threading import Thread, Event
 from collections import deque
 import os
 import stat
@@ -18,7 +18,6 @@ BAD_CHARS = set('\\/:*?"<>|')   # 이름에 쓸 수 없는 문자
 
 stop_event = Event()
 CLEAR_INPUT_LINE = '\x1b[1A\x1b[2K'   # 커서를 한 줄 위로 올려 그 줄을 지우는 ANSI 코드
-state_lock = Lock()      # 메인 스레드와 수신 스레드가 함께 쓰는 상태 보호
 state = {
     'id': None,          # 내 ID
     'room': None,        # 현재 방
@@ -59,8 +58,7 @@ def send(sock, *fields, body=b''):
 def request(sock, *fields, body=b'', **info):
     if fields[0] == 'EDIT':
         info.update(room=fields[2], doc=fields[3], body=body)   # 성공하면 latest에 저장할 내용
-    with state_lock:
-        pending.append((fields[0], info))
+    pending.append((fields[0], info))
     send(sock, *fields, body=body)
 
 
@@ -193,8 +191,7 @@ def describe_fail(method, phrase):
 def on_line(text):
     code = text.split(SEP, 1)[0]
     if code in ('SUCCESS', 'FAIL'):
-        with state_lock:
-            method, info = pending.popleft() if pending else ('', {})
+        method, info = pending.popleft() if pending else ('', {})
         if code == 'FAIL':
             on_fail(method, info, text.partition(SEP)[2])
             return None
@@ -235,8 +232,7 @@ def on_success(method, info, fields):
         print('방 목록:', ', '.join(fields[1:]) or '(없음)')
 
     elif method == 'NEWROOM':
-        with state_lock:
-            state['room'] = room
+        state['room'] = room
         clear_latest(room)
         print(f'방 [{room}]을 만들고 입장했습니다. /newdoc 문서제목 으로 문서를 만들어 보세요.')
 
@@ -244,15 +240,13 @@ def on_success(method, info, fields):
         if len(fields) == 3:                           # 문서 있음: 본문이 이어진다
             check_names(fields[1])
             return int(fields[2]), lambda body: on_joined(room, fields[1], body)
-        with state_lock:                               # 문서 없음
-            state['room'] = room
+        state['room'] = room    # 문서 없음
         clear_latest(room)
         print(f'방 [{room}]에 입장했습니다. 아직 문서가 없습니다. /newdoc 문서제목 으로 만들어 보세요.')
 
     elif method in ('LEAVE', 'DELROOM'):
-        with state_lock:
-            if state['room'] == room:
-                state['room'] = None
+        if state['room'] == room:
+            state['room'] = None
         print(f'방 [{room}]에서 나왔습니다.' if method == 'LEAVE' else f'방 [{room}]을 삭제했습니다.')
 
     elif method == 'NEWDOC':
@@ -277,8 +271,7 @@ def on_success(method, info, fields):
         print(f"(발신) {info['to']}: {info['message']}")
 
     elif method == 'EASY':
-        with state_lock:
-            state['easy'] = info['mode'] == 'ON'
+        state['easy'] = info['mode'] == 'ON'
         print('해설 모드 켜짐: 상대방 채팅의 전공 용어를 풀이합니다.' if state['easy'] else '해설 모드 꺼짐')
     return None
 
@@ -292,9 +285,8 @@ def on_fail(method, info, phrase):
     elif method == 'SEND':
         print(f"    보내지 못한 메시지: {info['message']}")
     if method != 'JOIN' and phrase in ('Not Found Room Name', 'Not Found Client'):
-        with state_lock:
-            if state['room'] == room:
-                state['room'] = None
+        if state['room'] == room:
+            state['room'] = None
         print('    방이 삭제되었거나 방에서 나온 상태입니다. /rooms 로 방 목록을 확인하세요.')
     elif phrase == 'Not Found Document Name':
         clear_latest(room)
@@ -304,8 +296,7 @@ def on_fail(method, info, phrase):
 # 방 입장 후 문서 본문을 다 받았을 때
 def on_joined(room, doc, body):
     save_latest(room, doc, body)
-    with state_lock:
-        state['room'] = room
+    state['room'] = room
     print(f'방 [{room}]에 입장했습니다.')
     print_doc(doc, body)
     warn_draft(room, doc)
@@ -489,8 +480,7 @@ if __name__ == '__main__':
             msg = input()
             if stop_event.is_set():
                 break
-            with state_lock:
-                room, easy = state['room'], state['easy']
+            room, easy = state['room'], state['easy']
             cmd, _, arg = msg.partition(' ')
             arg = arg.strip()
 

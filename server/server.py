@@ -1,7 +1,7 @@
 # Co-Text 서버
 
 from socket import *
-from threading import Thread, Lock
+from threading import Thread
 import os
 import re
 import shutil
@@ -48,7 +48,6 @@ TERMS = {
 class Client:
     def __init__(self, sock):
         self.sock = sock
-        self.lock = Lock()      # 송신 락: 메시지 하나를 한 덩어리로 보낸다
         self.cid = None         # 로그인한 ID
         self.room = None        # 들어가 있는 방
         self.easy = False       # 해설 모드
@@ -57,15 +56,12 @@ class Client:
 accounts = set()    # 회원가입한 cid
 clients = {}        # {로그인한 cid: Client}
 rooms = {}          # {방 제목: set(cid)}
-room_locks = {}     # {방 제목: Lock}
-state_lock = Lock() # accounts, clients, rooms, Client.room 보호
 
 
 # ---------------- 전송 ----------------
-# 모든 전송이 거치는 함수. 락으로 다른 스레드의 메시지와 섞이지 않게 한다
+# 모든 전송이 거치는 함수
 def send_raw(client, data):
-    with client.lock:
-        client.sock.sendall(data)
+    client.sock.sendall(data)
 
 
 # 성공 응답: SUCCESS:[문구]:[필드...]\n + 본문
@@ -120,13 +116,7 @@ def find_terms(message):
 # ---------------- 방/문서 ----------------
 # 방에 있는 Client 목록 (exclude: 뺄 cid)
 def members_of(room, exclude=None):
-    with state_lock:
-        return [clients[c] for c in rooms.get(room, ()) if c != exclude and c in clients]
-
-
-# 방마다 하나인 락. 같은 방의 작업을 순서대로 처리해 저장 순서와 배포 순서를 맞춘다
-def room_lock(room):
-    return room_locks.setdefault(room, Lock())
+    return [clients[c] for c in rooms.get(room, ()) if c != exclude and c in clients]
 
 
 # 폴더/파일 이름으로 쓸 수 있는 이름인지 검사 (서버 시작 시 rooms 폴더를 읽을 때 사용)
@@ -157,13 +147,12 @@ def read_doc(room, doc):
 
 # 현재 방에서 나간다 (LEAVE, 다른 방으로 이동, 연결 종료 시)
 def leave_room(client):
-    with state_lock:
-        room = client.room
-        if room is None:
-            return
-        client.room = None
-        if room in rooms:
-            rooms[room].discard(client.cid)
+    room = client.room
+    if room is None:
+        return
+    client.room = None
+    if room in rooms:
+        rooms[room].discard(client.cid)
 
 
 # ---------------- 요청 검사: 문제가 있으면 FAIL 문구, 없으면 None ----------------
@@ -248,17 +237,16 @@ def handle_edit(client, buf, header):
         parts.append(chunk)
 
     body = b''.join(parts)
-    with room_lock(room):
-        error = check_doc(client, cid, room, doc)
-        if error:
-            fail(client, error)
-            return buf
-        path = doc_path(room, doc)
-        with open(path + '.part', 'wb') as f:     # 임시 파일에 다 쓴 뒤 교체
-            f.write(body)
-        os.replace(path + '.part', path)
-        success(client, 'Edited Document')
-        push_update(cid, room, doc, body)
+    error = check_doc(client, cid, room, doc)
+    if error:
+        fail(client, error)
+        return buf
+    path = doc_path(room, doc)
+    with open(path + '.part', 'wb') as f:     # 임시 파일에 다 쓴 뒤 교체
+        f.write(body)
+    os.replace(path + '.part', path)
+    success(client, 'Edited Document')
+    push_update(cid, room, doc, body)
     print(f'문서 수정: [{room}] {doc} {size} bytes by {cid}')
     return buf
 
@@ -283,12 +271,11 @@ def msg_proc(client, line):
             if not cid:
                 fail(client, 'Empty Client')
             else:
-                with state_lock:
-                    exists = cid in accounts
-                    if not exists:
-                        with open(ACCOUNT_FILE, 'a', encoding=ENC) as f:
-                            f.write(cid + '\n')
-                        accounts.add(cid)
+                exists = cid in accounts
+                if not exists:
+                    with open(ACCOUNT_FILE, 'a', encoding=ENC) as f:
+                        f.write(cid + '\n')
+                    accounts.add(cid)
                 if exists:
                     fail(client, 'Existing Client')
                 else:
@@ -303,16 +290,15 @@ def msg_proc(client, line):
                 return True
             cid = t[0]
             error = None
-            with state_lock:
-                if not cid:
-                    error = 'Empty Client'
-                elif cid not in accounts:
-                    error = 'Unregistered Client'
-                elif cid in clients or client.cid is not None:
-                    error = 'Already Logged In'
-                else:
-                    clients[cid] = client
-                    client.cid = cid
+            if not cid:
+                error = 'Empty Client'
+            elif cid not in accounts:
+                error = 'Unregistered Client'
+            elif cid in clients or client.cid is not None:
+                error = 'Already Logged In'
+            else:
+                clients[cid] = client
+                client.cid = cid
             if error:
                 fail(client, error)
             else:
@@ -327,8 +313,7 @@ def msg_proc(client, line):
             if error:
                 fail(client, error)
             else:
-                with state_lock:
-                    names = sorted(rooms)
+                names = sorted(rooms)
                 success(client, 'Request Rooms', *names)
 
         # NEWROOM:[cid]:[room]\n → 방 생성, 만든 사람은 자동 입장
@@ -344,20 +329,17 @@ def msg_proc(client, line):
             if error:
                 fail(client, error)
                 return True
-            with room_lock(room):
-                with state_lock:             # Windows 폴더는 대소문자를 구분하지 않음
-                    exists = any(r.lower() == room.lower() for r in rooms)
-                    if not exists:
-                        os.makedirs(os.path.join(DOC_DIR, room), exist_ok=True)
-                        rooms[room] = set()
-                if exists:
-                    fail(client, 'Existing Room Name')
-                    return True
-                leave_room(client)
-                with state_lock:
-                    rooms[room].add(cid)
-                    client.room = room
-                success(client, 'New Room')
+            exists = any(r.lower() == room.lower() for r in rooms)    # Windows 폴더는 대소문자를 구분하지 않음
+            if not exists:
+                os.makedirs(os.path.join(DOC_DIR, room), exist_ok=True)
+                rooms[room] = set()
+            if exists:
+                fail(client, 'Existing Room Name')
+                return True
+            leave_room(client)
+            rooms[room].add(cid)
+            client.room = room
+            success(client, 'New Room')
             print(f'방 생성: [{room}] by {cid}')
 
         # JOIN:[cid]:[room]\n → 문서가 있으면 SUCCESS:Joined Room:[doc]:[size]\n + 본문
@@ -367,23 +349,21 @@ def msg_proc(client, line):
                 fail(client, 'Incorrect Format')
                 return True
             cid, room = t
-            with room_lock(room):            # 입장하는 동안 문서가 바뀌지 않게
-                error = check_client(client, cid) or check_room(room)
-                if error:
-                    fail(client, error)
-                    return True
-                is_new = client.room != room
-                if is_new:
-                    leave_room(client)
-                    with state_lock:
-                        rooms[room].add(cid)
-                        client.room = room
-                doc = room_doc(room)
-                if doc:
-                    body = read_doc(room, doc)
-                    success(client, 'Joined Room', doc, str(len(body)), body=body)
-                else:
-                    success(client, 'Joined Room')
+            error = check_client(client, cid) or check_room(room)
+            if error:
+                fail(client, error)
+                return True
+            is_new = client.room != room
+            if is_new:
+                leave_room(client)
+                rooms[room].add(cid)
+                client.room = room
+            doc = room_doc(room)
+            if doc:
+                body = read_doc(room, doc)
+                success(client, 'Joined Room', doc, str(len(body)), body=body)
+            else:
+                success(client, 'Joined Room')
             if is_new:
                 print(f'방 입장: [{room}] {cid}')
 
@@ -405,17 +385,15 @@ def msg_proc(client, line):
                 fail(client, 'Incorrect Format')
                 return True
             cid, room = t
-            with room_lock(room):
-                error = check_member(client, cid, room)
-                if error:
-                    fail(client, error)
-                    return True
-                shutil.rmtree(os.path.join(DOC_DIR, room))
-                with state_lock:
-                    for c in rooms.pop(room):
-                        if c in clients:
-                            clients[c].room = None
-                success(client, 'Deleted Room')
+            error = check_member(client, cid, room)
+            if error:
+                fail(client, error)
+                return True
+            shutil.rmtree(os.path.join(DOC_DIR, room))
+            for c in rooms.pop(room):
+                if c in clients:
+                    clients[c].room = None
+            success(client, 'Deleted Room')
             print(f'방 삭제: [{room}] by {cid}')
 
         # ======== 문서 ========
@@ -426,19 +404,18 @@ def msg_proc(client, line):
                 fail(client, 'Incorrect Format')
                 return True
             cid, room, doc = t
-            with room_lock(room):
-                error = check_member(client, cid, room)
-                if error is None and not doc:
-                    error = 'Empty Document Name'
-                if error is None and room_doc(room) is not None:
-                    error = 'Existing Document'      # 방마다 문서 1개
-                if error:
-                    fail(client, error)
-                    return True
-                open(doc_path(room, doc), 'wb').close()
-                body = read_doc(room, doc)
-                success(client, 'New Document', str(len(body)), body=body)
-                push_update(cid, room, doc, body)
+            error = check_member(client, cid, room)
+            if error is None and not doc:
+                error = 'Empty Document Name'
+            if error is None and room_doc(room) is not None:
+                error = 'Existing Document'      # 방마다 문서 1개
+            if error:
+                fail(client, error)
+                return True
+            open(doc_path(room, doc), 'wb').close()
+            body = read_doc(room, doc)
+            success(client, 'New Document', str(len(body)), body=body)
+            push_update(cid, room, doc, body)
             print(f'문서 생성: [{room}] {doc} by {cid}')
 
         # RENAME:[cid]:[room]:[doc]:[new]\n → 이름 변경, 다른 참가자에게 새 이름으로 UPDATE
@@ -448,16 +425,15 @@ def msg_proc(client, line):
                 fail(client, 'Incorrect Format')
                 return True
             cid, room, doc, new = t
-            with room_lock(room):
-                error = check_doc(client, cid, room, doc)
-                if error is None and not new:
-                    error = 'Empty New Document Name'
-                if error:
-                    fail(client, error)
-                    return True
-                os.replace(doc_path(room, doc), doc_path(room, new))
-                success(client, 'Rename Document')
-                push_update(cid, room, new, read_doc(room, new))
+            error = check_doc(client, cid, room, doc)
+            if error is None and not new:
+                error = 'Empty New Document Name'
+            if error:
+                fail(client, error)
+                return True
+            os.replace(doc_path(room, doc), doc_path(room, new))
+            success(client, 'Rename Document')
+            push_update(cid, room, new, read_doc(room, new))
             print(f'문서 이름 변경: [{room}] {doc} -> {new} by {cid}')
 
         # ======== 채팅 ========
@@ -532,10 +508,9 @@ def msg_proc(client, line):
 # 연결 종료 정리: 방 퇴장 → 로그아웃 → 소켓 닫기
 def remove_client(client):
     leave_room(client)
-    with state_lock:
-        if client.cid is not None and clients.get(client.cid) is client:
-            clients.pop(client.cid)
-            print('Disconnected:', client.cid)
+    if client.cid is not None and clients.get(client.cid) is client:
+        clients.pop(client.cid)
+        print('Disconnected:', client.cid)
     try:
         client.sock.close()
     except OSError:
@@ -627,8 +602,7 @@ if __name__ == '__main__':
         pass
     print('서버를 종료합니다.')
 
-    with state_lock:
-        all_clients = list(clients.values())
+    all_clients = list(clients.values())
     for c in all_clients:
         try:
             c.sock.shutdown(SHUT_RDWR)
