@@ -1,23 +1,5 @@
-# Co-Text 서버 (문서 공동 편집 프로토콜)
-# 수업 예제(8_Server_pro_file.py)의 구조를 따른다.
-#   client_acpt -> client_com(줄 단위 버퍼 처리) -> msg_proc(텍스트 요청)
-#                                               -> handle_edit(헤더 + size 바이트 본문, 예제의 handle_file과 같은 방식)
-# 저장 위치: server/rooms/<방>/<문서> (방마다 문서 1개), server/clients.txt (회원가입한 ID)
-#
-# [계정] REG:[cid]  LOG:[cid]
-# [방]   ROOMS:[cid]  NEWROOM:[cid]:[room]  JOIN:[cid]:[room]  LEAVE:[cid]:[room]  DELROOM:[cid]:[room]
-# [문서] NEWDOC:[cid]:[room]:[doc]  EDIT:[cid]:[room]:[doc]:[size] + 본문
-#        RENAME:[cid]:[room]:[doc]:[new]
-# [채팅] SEND:[cid]:[room]:[message]  WHISPER:[cid]:[room]:[to_cid]:[message]  EASY:[cid]:[ON|OFF]
-# [응답] SUCCESS:[문구]  FAIL:[문구]
-# [push] UPDATE:[cid]:[room]:[doc]:[size] + 본문  MSG:[cid]:[room]:[message]  EXPLAIN:[term]:[description]
-# ================ 코드 읽는 순서 ================
-# 1. 맨 아래 __main__      : 서버 시작
-# 2. client_acpt          : 접속을 받아 클라이언트마다 스레드 생성
-# 3. client_com           : 받은 바이트를 한 줄씩 나눔
-# 4. msg_proc/handle_edit : 요청을 해석하고 처리
-# 5. success/fail/push    : 결과를 전송
-# ================================================
+# Co-Text 서버
+
 from socket import *
 from threading import Thread, Lock
 import os
@@ -349,8 +331,6 @@ def msg_proc(client, line):
             cid = t[0]
             if not cid:
                 fail(client, 'Empty Client')
-            elif not valid_name(cid):
-                fail(client, 'Incorrect Format')
             else:
                 with state_lock:
                     exists = cid in accounts
@@ -410,8 +390,6 @@ def msg_proc(client, line):
             error = check_client(client, cid)
             if error is None and not room:
                 error = 'Empty Room Name'
-            if error is None and not valid_name(room):
-                error = 'Incorrect Format'
             if error:
                 fail(client, error)
                 return True
@@ -502,8 +480,6 @@ def msg_proc(client, line):
                 error = check_member(client, cid, room)
                 if error is None and not doc:
                     error = 'Empty Document Name'
-                if error is None and not valid_name(doc):
-                    error = 'Incorrect Format'
                 if error is None and room_doc(room) is not None:
                     error = 'Existing Document'      # 방마다 문서 1개
                 if error:
@@ -526,8 +502,6 @@ def msg_proc(client, line):
                 error = check_doc(client, cid, room, doc)
                 if error is None and not new:
                     error = 'Empty New Document Name'
-                if error is None and not valid_name(new):
-                    error = 'Incorrect Format'
                 if error:
                     fail(client, error)
                     return True

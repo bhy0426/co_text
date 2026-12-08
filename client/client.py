@@ -1,19 +1,5 @@
-# Co-Text 클라이언트 (문서 공동 편집 프로토콜)
-# 수업 예제(8_Client_pro_file.py)의 구조를 따른다.
-#   메인 스레드: 명령 입력 -> 요청 전송
-#   수신 스레드: listen_for_messages (줄 단위 헤더 + size 바이트 문서 본문)
-#
-# 문서 폴더 (client.py가 있는 client 폴더 아래)
-#   client/latest/<방>/<문서>   서버에서 받은 최신본
-#   client/work/<문서>          내가 메모장으로 편집하는 작업본 (없으면 /edit 할 때 latest를 복사, 제출에 성공하면 삭제)
-#   /view 는 latest의 최신본을 메모장으로 연다
-# ================ 코드 읽는 순서 ================
-# 1. 맨 아래 __main__       : 서버 접속, 로그인, 명령 입력 (보내는 쪽)
-# 2. request -> send       : 입력한 명령을 요청으로 바꿔 전송
-# 3. listen_for_messages   : 서버가 보낸 데이터를 한 줄씩 나눔 (받는 쪽)
-# 4. on_line               : 응답인지 push인지 구분
-# 5. on_success/on_fail/on_update : 결과를 저장하고 화면에 출력
-# ================================================
+# Co-Text 클라이언트
+
 from socket import *
 from threading import Thread, Event, Lock
 from collections import deque
@@ -187,7 +173,7 @@ METHOD_NAMES = {
 }
 
 FAIL_REASONS = {     # FAIL:[문구] 의 문구 -> 오류 설명
-    'Incorrect Format': '요청 형식이 올바르지 않습니다. (이름에 쓸 수 없는 문자가 있음)',
+    'Incorrect Format': '요청 형식이 올바르지 않습니다.',
     'Empty Client': '클라이언트 ID가 비어 있습니다.',
     'Existing Client': '이미 있는 ID입니다. 다른 ID를 입력하세요.',
     'Already Logged In': '이미 로그인 중인 ID입니다.',
